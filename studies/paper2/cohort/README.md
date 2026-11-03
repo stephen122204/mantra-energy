@@ -56,8 +56,15 @@ Equal total memory budget (`--gpu-memory-utilization 0.90`), prefix caching on, 
 
 ## Run
 
+Start with the [public setup guide](../../../README.md). The commands below
+prepare a new Devstral run. Calibration and SWE-bench examples are runtime
+examples, rather than a reconstruction of the paper's frozen evaluation.
+The complete campaign data and Qwen3.5-9B integration are not included here.
+Replace angle-bracket placeholders with your node, paths and allocation cutoff.
+
+
 ```bash
-# Mac: copy the tested commit (team repo is private) and start setup on the node
+# Controller: bundle the selected public checkout and start setup on the node
 bash studies/paper2/cohort/node/launch.sh <node-ip>                 # writes a git bundle, scp, ssh
 
 # node (cc), once. The repository-task sandbox needs Landlock ABI 4 (kernel >= 6.7); on the 5.15
@@ -123,7 +130,7 @@ python -m studies.paper2.cohort.campaign shard --base-plan ~/paper2/pilot-plan.j
 Node operator (bare-metal GPU node, user `cc`, all accounts given sudo as for every team node):
 
 ```bash
-# own machine, fresh clone of the team repo at the campaign commit
+# Controller: fresh public clone at the selected campaign commit
 bash studies/paper2/tasks/fetch_task_metadata.sh ~/swev-raw        # public SWE-bench Verified rows (pinned revision)
 bash studies/paper2/cohort/node/launch.sh <node-ip> ~/swev-raw       # bundle + setup; ~1 h (checkpoints, venvs)
 scp -r campaign-<id> cc@<node-ip>:paper2/

@@ -1,110 +1,121 @@
-# A-LEMS energy-diagnosis research workspace
+# Understanding the Energy Cost of Quantized Agents on Shared GPUs
 
-**Team members: start with [START_HERE.md](START_HERE.md).** The default/integration branch is `research/energy-diagnosis`; `main` preserves the initial upstream baseline.
+Code for the [preprint](https://arxiv.org/abs/2610.41672) by Stephen Abkin, Alex Flesher,
+Aldric Yang, Nitheesh Kodarapu, Deepak Panigrahy and David Kebo Houngninou.
+Alex Flesher and Aldric Yang contributed equally.
 
-Agent execution and energy measurement tools built on the A-LEMS platform. See the setup and study commands below.
+The software runs independent agents against one shared model server, checks
+whether their tasks succeed, and measures CPU-package and GPU-board energy for
+the group. It supports live agent runs, replay of recorded model calls, and
+controls on the memory available to the model server's cache. Failed attempts
+and server failures remain in the recorded outcomes.
 
-Run `python3 scripts/check_energy_diagnosis_setup.py` for the lightweight setup check. Runtime and hardware validation remain separate issues. The upstream documentation below is retained for reference and includes broader platform claims/setup commands that must be checked against the current task and cluster permissions. The root LICENSE is MIT; the upstream badge below differs and is not the license authority.
+The paper studies BF16, W8A8 and W4A16 precision with Devstral Small 1.1 and
+Qwen3.5-9B on NVIDIA A100 GPUs with 40 or 80 GB of memory. This public branch
+provides the Devstral cohort runner and its software tests. See
+[Available code and records](#available-code-and-records) for its scope.
 
----
+## Install
 
-<div align="center">
-  
-  # ⚡ A-LEMS
-  ### **Agentic LLM Energy Measurement System**
-  
-  [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?style=for-the-badge&logo=python)](https://python.org)
-  [![License](https://img.shields.io/badge/License-Apache%202.0-green?style=for-the-badge)](LICENSE)
-  [![Streamlit](https://img.shields.io/badge/GUI-Streamlit-FF4B4B?style=for-the-badge&logo=streamlit)](https://streamlit.io)
-  [![Documentation](https://img.shields.io/badge/Documentation-live-brightgreen?style=for-the-badge)](https://deepakpanigrahy03.github.io/a-lems)
-  [![Live Demo](https://img.shields.io/badge/Live%20Demo-Streamlit-FF4B4B?style=for-the-badge&logo=streamlit)](https://a-lems-dash.streamlit.app/)
-  
-  **Quantifying the energy cost of agentic AI workflows**
-  
-  <a href="https://deepakpanigrahy03.github.io/a-lems" target="_blank">📖 Documentation</a> • 
-  <a href="https://a-lems-dash.streamlit.app/" target="_blank">📊 Live Demo</a>
-  
-</div>
-
----
-
-## 🔬 **What is A-LEMS?**
-
-A research platform that measures **hardware-level energy consumption** of AI workflows:
-
-| **Linear** | **Agentic** |
-|------------|-------------|
-| Single LLM call | Planning + Tools + Synthesis |
-| 1 API request | Multiple steps + reasoning |
-
-**Core contribution:** Quantifying the **orchestration tax** — the energy overhead of agentic coordination.
-
----
-
-## ✨ **Key Features**
-
-✅ **100Hz hardware sampling** — RAPL, MSR, perf counters  
-✅ **3-layer data model** — Raw → Baseline → Derived (immutable)  
-✅ **80+ metrics per run** — ML-ready dataset  
-✅ **Sustainability metrics** — Carbon, water, methane per query  
-✅ **Multi-provider** — Groq, OpenRouter, Ollama  
-✅ **11 developer tools** — Code analysis, docs, diagnostics  
-
----
-
-## 🚀 **Quick Start**
-
+```bash
+git clone --branch paper-2 https://github.com/stephen122204/mantra-energy.git paper-2
+cd paper-2
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-study.txt
 ```
-bash
-# 1. Install
-git clone https://github.com/deepakpanigrahy03/a-lems.git
-cd a-lems
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
 
-# 2. Detect hardware
-sudo python scripts/detect_hardware.py
+Additional task dependencies are listed in `requirements-task-screen.txt`.
+GPU serving uses vLLM 0.10.2, Transformers 4.56.2 and mistral_common 1.8.5.
+The [node setup script](studies/paper2/cohort/node/setup_node.sh) records these
+versions and the Devstral checkpoint revisions.
 
-# 3. Run first experiment
-python -m core.execution.tests.test_harness --task-id simple --repetitions 1 --provider local --save-db
+## Try it without a GPU
 
-# 4. Launch dashboard
-streamlit run streamlit_app.py
+Run the cohort software checks with simulated counter samples and HTTP
+responses. No model download or GPU is needed:
+
+```bash
+python -m pytest -q -rs tests/test_paper2_*.py
 ```
----
 
-## 📊 **Live Demo**
+These checks cover energy integration, request handling, task outcomes,
+record integrity and campaign validation. Cases that need the Devstral tokenizer
+are skipped unless `mistral_common` and `PAPER2_TEKKEN` are available. Linux
+isolation and real-server checks must run on the measurement node. Fixture
+results are software checks, rather than measurements of a language model.
 
-Try the dashboard: [a-lems-dash.streamlit.app](https:///a-lems-dash.streamlit.app)  (or)
-Alternatively on : [a-lems-dashboard.onrender.com](https://a-lems-dashboard.onrender.com/)
+## Measure a model
 
-*(No installation needed — runs in your browser)*
+Real runs need a Linux machine with an NVIDIA GPU, readable RAPL CPU-package
+and NVML GPU-board counters, model weights, and a qualified task environment.
+Repository-repair tasks use Docker and the Linux isolation described in the
+[cohort runner guide](studies/paper2/cohort/README.md).
 
----
+That guide covers node setup, calibration plans, task qualification, live runs,
+replay, campaign collection and the files each cohort writes. A plan specifies
+the precision, admission limit, task instances, seeds and time limits. Validate
+it with `pilot --dry-run` before starting measurements. The supplied plan
+builder creates calibration tasks. It does not reconstruct the paper's frozen
+evaluation campaign.
 
-## 📚 **Documentation**
+Measurements cover CPU packages and the GPU board. Model loading and task
+verification are outside the cohort measurement interval, which closes after
+the server drains. See the paper for the experimental boundary and analysis.
 
-- [Getting Started](docs-src/mkdocs/source/getting-started/01-installation.md)
-- [User Guide](docs-src/mkdocs/source/user-guide/01-running.md)
-- [Developer Guide](docs-src/mkdocs/source/developer-guide/01-architecture.md)
-- [API Reference](https://deepakpanigrahy03.github.io/a-lems)
+## Available code and records
 
----
+The [Paper 2 release](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2)
+provides the recorded execution source, a download guide, provenance and
+SHA-256 checksums. The existing `paper2-exec-d554bd1` tag identifies that source.
+Its name preserves the original experiment revision. Its current Git commit is
+`a3cd217f413f45bca21bc9bd0a7ee2a14c0342c9` following the repository's history cleanup.
 
-## 📄 **License**
+This package does **not** contain the paper's full campaign measurements,
+frozen evaluation plans and prepared tasks, final figure-generation analysis,
+or the Qwen3.5-9B serving integration. Those are required to regenerate all
+reported figures. The preliminary V100 results under `studies/paper2/results/`
+are fixed-request experiments from an earlier setup, rather than the A100
+agent results reported in this paper. Paper 1's release records are a separate
+study and do not fill these gaps.
 
-Apache License 2.0 — see [LICENSE](LICENSE)
+## Find the implementation
 
----
+| Directory | Contents |
+| --- | --- |
+| `studies/paper2/cohort/` | Shared-server agent execution, replay, counters, telemetry and campaign collection |
+| `studies/energy_diagnosis/moe/` | Agent loop, tools, generated tasks and correctness checks reused by the cohort runner |
+| `core/` | CPU and GPU energy readers and sampling |
+| `tests/test_paper2_*.py` | Cohort software checks |
+| `studies/paper2/phase_bench/` | Earlier fixed-request energy benchmarks |
 
-## 📝 **Citation**
+The [study guide](studies/paper2/README.md) distinguishes the paper runtime from
+the earlier benchmark material. For the single-agent study, use
+[Paper 1](https://github.com/stephen122204/mantra-energy/tree/paper-1).
+
+## Citation
+
+Preprint: https://arxiv.org/abs/2610.41672
 
 ```bibtex
-@software{panigrahy2026alems,
-  title={A-LEMS: Agentic LLM Energy Measurement System},
-  author={Panigrahy, Deepak},
-  year={2026},
-  url={https://github.com/deepakpanigrahy03/a-lems}
+@misc{abkin2026understanding,
+  title         = {Understanding the Energy Cost of Quantized Agents on Shared GPUs},
+  author        = {Abkin, Stephen and Flesher, Alex and Yang, Aldric and Kodarapu, Nitheesh and Panigrahy, Deepak and Houngninou, David Kebo},
+  year          = {2026},
+  eprint        = {2610.41672},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.PF},
+  doi           = {10.48550/arXiv.2610.41672},
+  url           = {https://arxiv.org/abs/2610.41672}
 }
-<div align="center"> Built with ⚡ for sustainable AI research </div> ```
+```
+
+The software is distributed under the [MIT license](LICENSE).
+
+## Acknowledgments
+
+The measurement platform builds on
+[A-LEMS](https://github.com/deepakpanigrahy03/a-lems) by Deepak Panigrahy.
+Experiments used bare-metal NVIDIA A100 nodes provided by
+[Chameleon Cloud](https://www.chameleoncloud.org). Model weights and benchmark
+inputs retain their respective licenses.

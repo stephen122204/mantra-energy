@@ -1,0 +1,42 @@
+cff-version: 1.2.0
+message: "Please cite the accompanying preprint and the A-LEMS platform credited in the README."
+type: software
+title: "MANTRA Energy: Shared Agent Serving"
+repository-code: "https://github.com/stephen122204/mantra-energy/tree/paper-2"
+url: "https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2"
+version: "1.0.0-paper2"
+license: MIT
+authors:
+  - family-names: Abkin
+    given-names: Stephen
+  - family-names: Flesher
+    given-names: Alex
+  - family-names: Yang
+    given-names: Aldric
+  - family-names: Kodarapu
+    given-names: Nitheesh
+  - family-names: Panigrahy
+    given-names: Deepak
+  - family-names: Tyagi
+    given-names: Aakash
+  - family-names: Houngninou
+    given-names: David Kebo
+preferred-citation:
+  type: article
+  title: "Understanding the Energy Cost of Quantized Agents on Shared GPUs"
+  authors:
+    - family-names: Abkin
+      given-names: Stephen
+    - family-names: Flesher
+      given-names: Alex
+    - family-names: Yang
+      given-names: Aldric
+    - family-names: Kodarapu
+      given-names: Nitheesh
+    - family-names: Panigrahy
+      given-names: Deepak
+    - family-names: Houngninou
+      given-names: David Kebo
+  year: 2026
+  doi: 10.48550/arXiv.2610.41672
+  url: "https://arxiv.org/abs/2610.41672"
