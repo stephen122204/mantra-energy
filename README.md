@@ -7,12 +7,14 @@ and data-analysis tasks, reads CPU-package and GPU-board energy counters every
 each attempt with a hidden verifier. The measurement layer builds on the
 [A-LEMS](https://github.com/deepakpanigrahy03/a-lems) platform.
 
+## Papers
+
 The repository supports two papers that share this code:
 
 | Paper | Question | Code | Release branch |
 | --- | --- | --- | --- |
-| *Measuring the Energy Cost of Completing Tasks with Quantized Language-Model Agents* | Does the precision that is cheaper per token also complete tasks with less energy? | `studies/energy_diagnosis/` | [`paper-1`](https://github.com/stephen122204/mantra-energy/tree/paper-1) |
-| Paper 2 (in preparation) | Which weight precision completes tasks with the least energy when many agents share one GPU? | `studies/paper2/` | [`paper-2`](https://github.com/stephen122204/mantra-energy/tree/paper-2) |
+| [*Measuring the Energy Cost of Completing Tasks with Quantized Language-Model Agents*](https://arxiv.org/abs/2610.32417) | Does the precision that is cheaper per token also complete tasks with less energy? | `studies/energy_diagnosis/` | [`paper-1`](https://github.com/stephen122204/mantra-energy/tree/paper-1) |
+| [*Understanding the Energy Cost of Quantized Agents on Shared GPUs*](https://arxiv.org/abs/2610.41672) | Which weight precision completes tasks with the least energy when many agents share one GPU? | `studies/paper2/` | [`paper-2`](https://github.com/stephen122204/mantra-energy/tree/paper-2) |
 
 Use the release branches for the paper-specific code and setup instructions.
 [Releases](#releases) provide downloadable code and saved experiment records.
@@ -84,8 +86,10 @@ python -m studies.paper2.cohort.pilot --plan PLAN.json --out runs/main --budget-
 ```
 
 `--dry-run` prepares and checks the tasks and required files without starting a server.
-Remove it to measure. `studies/paper2/README.md` describes the task suite,
-models and server settings.
+Remove it to measure. The [Paper 2 setup guide](https://github.com/stephen122204/mantra-energy/tree/paper-2)
+describes the available implementation and reproduction limits. The
+[Paper 2 release](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2)
+provides the recorded execution source, download guide and checksums.
 
 ## Repository Layout
 
@@ -106,11 +110,27 @@ Revision identifiers in archived experiment records refer to the original source
 | `paper1-qwen-187c227` | `187c227` | Archived Qwen code, including BIRD and EvalPerf experiments |
 | `paper1-devstral-7dfd892` | `7dfd892` | Archived Devstral code |
 | `v1.0.0-paper1` | release | Paper 1 code downloads and saved experiment results ([release page](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper1)) |
-| `paper2-exec-d554bd1` | `d554bd1` | Paper 2 source used for the measured campaigns |
+| `paper2-exec-d554bd1` | `a3cd217` | Recorded Paper 2 execution source, with the original revision retained in the tag name |
+| `v1.0.0-paper2` | release | Paper 2 execution source and download guide ([release page](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2)) |
 
 ## Citation
 
-Preprint: https://arxiv.org/abs/2610.32417
+For shared-GPU serving, cite Paper 2:
+
+```bibtex
+@misc{abkin2026understanding,
+  title         = {Understanding the Energy Cost of Quantized Agents on Shared GPUs},
+  author        = {Abkin, Stephen and Flesher, Alex and Yang, Aldric and Kodarapu, Nitheesh and Panigrahy, Deepak and Houngninou, David Kebo},
+  year          = {2026},
+  eprint        = {2610.41672},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.PF},
+  doi           = {10.48550/arXiv.2610.41672},
+  url           = {https://arxiv.org/abs/2610.41672}
+}
+```
+
+For the single-agent study, cite Paper 1. Preprint: https://arxiv.org/abs/2610.32417
 
 ```bibtex
 @misc{abkin2026measuring,
