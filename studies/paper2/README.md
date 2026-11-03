@@ -1,38 +1,26 @@
-# Shared agent serving
+# Shared-GPU agent experiments
 
-Runtime for [Understanding the Energy Cost of Quantized Agents on Shared GPUs](https://arxiv.org/abs/2610.41672).
-Start with the [root setup guide](../../README.md) for installation, software
-checks, the paper citation and release downloads.
+Code for [Understanding the Energy Cost of Quantized Agents on Shared GPUs](https://arxiv.org/abs/2610.41672).
+See the [setup guide](../../README.md) for installation and downloads.
 
-## Paper runtime
+## Run an experiment
 
-[`cohort/`](cohort/README.md) runs independent agent sessions on a persistent
-vLLM server. It records CPU-package and GPU-board energy, model requests, tool
-activity, task outcomes and server telemetry. It also supports fixed-call
-replay and cache-capacity controls. The public implementation includes the
-Devstral Small 1.1 configurations at BF16, W8A8 and W4A16.
+The [experiment guide](cohort/README.md) explains how to run agents together
+on a vLLM model server and measure their CPU and GPU energy use. The code
+includes Devstral Small 1.1 at BF16, W8A8 and W4A16 precision.
 
-| Path | Purpose |
+| File or directory | What it does |
 | --- | --- |
-| `cohort/pilot.py` | Bounded live and replay driver, including task preparation and a dry-run mode |
-| `cohort/campaign.py` | Campaign sharding, node binding and collection with integrity checks |
-| `cohort/make_plan.py` | Devstral calibration-plan builder, rather than the frozen paper evaluation plan |
-| `cohort/node/` | Node setup, checkpoint pins and execution helpers |
-| `../../tests/test_paper2_*.py` | Software tests with simulated responses and counter samples |
+| `cohort/pilot.py` | Runs an experiment and saves its results |
+| `cohort/campaign.py` | Splits experiments across machines and collects the results |
+| `cohort/make_plan.py` | Creates settings for an initial Devstral test |
+| `cohort/node/` | Sets up a machine and downloads model weights |
 
-The complete paper also studies Qwen3.5-9B. Its integration, the final analysis,
-frozen evaluation inputs and full campaign records are not included in this
-public package. See the root guide for reproduction limits.
+## Other files
 
-## Earlier benchmark material
+`phase_bench/` and `results/v100-20261016/` contain earlier Qwen3-8B tests
+using llama.cpp on a V100. They measure individual model requests and GPU
+energy only. They are separate from the A100 agent experiments in the paper.
 
-`phase_bench/` and `results/v100-20261016/` contain earlier Qwen3-8B
-fixed-request benchmarks using llama.cpp on a V100 and GPU-board energy only.
-The saved files and checksums retain their original identifiers. These are
-preliminary measurements, rather than the A100 agent results in the paper.
-
-`tasks/` contains external benchmark metadata, selection manifests and setup
-helpers from earlier task-suite exploration. Their presence does not mean all
-listed benchmarks were used in the published study. The paper describes the
-reported workload, and the campaign's frozen plans are needed to reconstruct it.
-Model and benchmark licenses are recorded in [`tasks/SOURCES.md`](tasks/SOURCES.md).
+`tasks/` contains benchmark lists and setup scripts from earlier tests.
+See [`tasks/SOURCES.md`](tasks/SOURCES.md) for their sources and licenses.
