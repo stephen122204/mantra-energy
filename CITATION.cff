@@ -19,8 +19,8 @@ authors:
   given-names: Aakash
 - family-names: Houngninou
   given-names: David Kebo
-preferred-citation:
-  type: article
+references:
+- type: article
   title: Measuring the Energy Cost of Completing Tasks with Quantized Language-Model Agents
   authors:
   - family-names: Abkin
@@ -40,7 +40,6 @@ preferred-citation:
   year: 2026
   doi: 10.48550/arXiv.2610.32417
   url: https://arxiv.org/abs/2610.32417
-references:
 - type: article
   title: Understanding the Energy Cost of Quantized Agents on Shared GPUs
   authors:

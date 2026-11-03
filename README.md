@@ -11,13 +11,15 @@ each attempt with a hidden verifier. The measurement layer builds on the
 
 The repository supports two papers that share this code:
 
-| Paper | Question | Code | Release branch |
+| Paper | Question | Setup and code | Downloads |
 | --- | --- | --- | --- |
-| [*Measuring the Energy Cost of Completing Tasks with Quantized Language-Model Agents*](https://arxiv.org/abs/2610.32417) | Does the precision that is cheaper per token also complete tasks with less energy? | `studies/energy_diagnosis/` | [`paper-1`](https://github.com/stephen122204/mantra-energy/tree/paper-1) |
-| [*Understanding the Energy Cost of Quantized Agents on Shared GPUs*](https://arxiv.org/abs/2610.41672) | Which weight precision completes tasks with the least energy when many agents share one GPU? | `studies/paper2/` | [`paper-2`](https://github.com/stephen122204/mantra-energy/tree/paper-2) |
+| [*Measuring the Energy Cost of Completing Tasks with Quantized Language-Model Agents*](https://arxiv.org/abs/2610.32417) | Does the precision that is cheaper per token also complete tasks with less energy? | [`paper-1`](https://github.com/stephen122204/mantra-energy/tree/paper-1) | [Paper 1 release](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper1) |
+| [*Understanding the Energy Cost of Quantized Agents on Shared GPUs*](https://arxiv.org/abs/2610.41672) | Which weight precision completes tasks with the least energy when many agents share one GPU? | [`paper-2`](https://github.com/stephen122204/mantra-energy/tree/paper-2) | [Paper 2 release](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2) |
 
 Use the release branches for the paper-specific code and setup instructions.
-[Releases](#releases) provide downloadable code and saved experiment records.
+Paper 1's release includes code and saved experiment records. Paper 2's release
+provides the recorded execution source and a guide to the material still needed
+to reproduce all results.
 
 ## Install
 
@@ -75,21 +77,26 @@ experiment records.
 
 ## Paper 2: many agents sharing one GPU
 
-The software runs a group of agents at once against one vLLM model server and
-measures the energy used by the group. It checks the machine, loads the
-experiment settings, starts each server configuration in turn, and stops at
-the configured time limit:
+The software runs independent agents against one vLLM model server and
+measures CPU-package and GPU-board energy for each group. It supports live
+runs, replay of recorded calls and cache-capacity controls. A prepared plan
+specifies the precision, admission limit, task instances and execution limits.
+
+The [Paper 2 setup guide](https://github.com/stephen122204/mantra-energy/tree/paper-2)
+provides installation and software checks. The
+[cohort runner guide](https://github.com/stephen122204/mantra-energy/blob/paper-2/studies/paper2/cohort/README.md)
+describes node qualification, plan preparation and execution. To inspect the
+driver's available arguments without starting a measurement:
 
 ```bash
-python -m studies.paper2.cohort.qualify_node --out node.json
-python -m studies.paper2.cohort.pilot --plan PLAN.json --out runs/main --budget-s 3600 --cutoff-utc 2026-01-01T00:00:00Z --dry-run
+python -m studies.paper2.cohort.pilot --help
 ```
 
-`--dry-run` prepares and checks the tasks and required files without starting a server.
-Remove it to measure. The [Paper 2 setup guide](https://github.com/stephen122204/mantra-energy/tree/paper-2)
-describes the available implementation and reproduction limits. The
+The public source includes the Devstral cohort runner. The full campaign
+measurements, frozen evaluation inputs, final plotting analysis and Qwen3.5-9B
+integration are not included. See the
 [Paper 2 release](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2)
-provides the recorded execution source, download guide and checksums.
+for the recorded execution source, download guide and checksums.
 
 ## Repository Layout
 
@@ -101,19 +108,25 @@ provides the recorded execution source, download guide and checksums.
 - `alems/`, `gui/`, `dashboard/`, `server.py`, `config/`, `migrations/`, `queries/`: the A-LEMS platform (database, dashboard and API), described in [docs/alems-platform.md](docs/alems-platform.md).
 - `docs/`: platform documentation.
 
-Revision identifiers in archived experiment records refer to the original source bundles attached to the release.
+Revision labels in experiment records and source-tag names retain their original
+identities. Repository history cleanup changed the Git commits those tags
+resolve to. The table below lists the current commits, and the release guides
+describe the original source bundles.
 
 ## Releases
 
-| Tag | Commit | Contents |
+| Tag | Current commit | Contents |
 | --- | --- | --- |
-| `paper1-qwen-187c227` | `187c227` | Archived Qwen code, including BIRD and EvalPerf experiments |
-| `paper1-devstral-7dfd892` | `7dfd892` | Archived Devstral code |
-| `v1.0.0-paper1` | release | Paper 1 code downloads and saved experiment results ([release page](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper1)) |
-| `paper2-exec-d554bd1` | `a3cd217` | Recorded Paper 2 execution source, with the original revision retained in the tag name |
-| `v1.0.0-paper2` | release | Paper 2 execution source and download guide ([release page](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2)) |
+| [`paper1-qwen-187c227`](https://github.com/stephen122204/mantra-energy/tree/paper1-qwen-187c227) | [`a176890`](https://github.com/stephen122204/mantra-energy/commit/a1768908aa441993bf93fe8e5d7db7e392e95816) | Archived Qwen code, including BIRD and EvalPerf experiments |
+| [`paper1-devstral-7dfd892`](https://github.com/stephen122204/mantra-energy/tree/paper1-devstral-7dfd892) | [`d1bd1ec`](https://github.com/stephen122204/mantra-energy/commit/d1bd1ec5713bd4266d6c11506d943ae716e6dc31) | Archived Devstral code |
+| [`v1.0.0-paper1`](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper1) | release | Paper 1 code downloads and saved experiment results ([release page](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper1)) |
+| [`paper2-exec-d554bd1`](https://github.com/stephen122204/mantra-energy/tree/paper2-exec-d554bd1) | [`a3cd217`](https://github.com/stephen122204/mantra-energy/commit/a3cd217f413f45bca21bc9bd0a7ee2a14c0342c9) | Recorded Paper 2 execution source, with the original revision retained in the tag name |
+| [`v1.0.0-paper2`](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2) | release | Paper 2 execution source and download guide ([release page](https://github.com/stephen122204/mantra-energy/releases/tag/v1.0.0-paper2)) |
 
 ## Citation
+
+Cite the paper for the study you use. Each paper branch has its own preferred
+paper citation. The citation file on `main` lists both papers as references.
 
 For shared-GPU serving, cite Paper 2:
 
