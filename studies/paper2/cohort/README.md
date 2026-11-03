@@ -1,10 +1,9 @@
-# Shared-server cohort runner
+# Running shared-GPU experiments
 
-Runs N independent agent sessions against one persistent vLLM server and measures one
-CPU-package + GPU-board energy interval per cohort. The agent loop, tool contracts, task packs
-and trusted verifiers are the existing ALEMS components (`GoalExecutor._chat`, `task_pack`,
-`BoundedToolExecutor`); this package adds the shared-server adapter, session processes, the
-cohort supervisor, replay, telemetry and a bounded pilot driver.
+Runs a group of agents on one vLLM server and measures their CPU and GPU energy
+use. A group is called a cohort in the code. Each agent has its own task and
+workspace. The code reuses the A-LEMS agent loop, tools and task checks. It
+can also repeat saved model calls to compare model precision on the same work.
 
 ## Pieces
 
@@ -19,8 +18,8 @@ cohort supervisor, replay, telemetry and a bounded pilot driver.
 | `telemetry.py` | 1 s `/metrics` poller (running/waiting requests, KV usage, prefix-cache queries/hits, preemptions, token counters) |
 | `engine_check.py` | after each server start: forced decoding exact, ≥ 2 requests batched, prefix-cache hits reported |
 | `swebench_workload.py` | SWE-bench Verified runtime: sanitized image (no refs beyond the base commit), `--network none` container, `bash` tool, diff as patch, official harness grading, gold/no-op qualification |
-| `taskprep.py`, `make_plan.py`, `pilot.py` | task preparation outside intervals, frozen plan, bounded driver (budget + reservation cutoff, randomized precision-block order, logged skips) |
-| `campaign.py`, `node/run_campaign.sh` | main run across nodes: shard a frozen matrix by repeats (all precisions per node), bind a shard to a qualified node, resumable round loop, checksum/plan/commit coverage check |
+| `taskprep.py`, `make_plan.py`, `pilot.py` | prepares tasks before measurement and runs experiments within the configured time limits |
+| `campaign.py`, `node/run_campaign.sh` | splits experiments across machines, runs each precision on each machine, and checks the collected results |
 | `qualify_node.py`, `node/setup_node.sh` | node report (GPUs, VRAM, counters, disk, software) and environment setup |
 
 ## Counter and telemetry polling
@@ -56,8 +55,13 @@ Equal total memory budget (`--gpu-memory-utilization 0.90`), prefix caching on, 
 
 ## Run
 
+Start with the [setup guide](../../../README.md) for installation.
+The commands below set up a machine and prepare an initial Devstral test.
+Replace angle-bracket placeholders with your machine, paths and reservation
+end time. The supplied examples do not include the full paper experiment data.
+
 ```bash
-# Mac: copy the tested commit (team repo is private) and start setup on the node
+# Controller: bundle the selected public checkout and start setup on the node
 bash studies/paper2/cohort/node/launch.sh <node-ip>                 # writes a git bundle, scp, ssh
 
 # node (cc), once. The repository-task sandbox needs Landlock ABI 4 (kernel >= 6.7); on the 5.15
@@ -75,7 +79,7 @@ cd ~/paper2/repo && ../venv/bin/python -m pytest -q -rs tests/test_sandbox_linux
     --selection studies/paper2/tasks/manifests/swebench_calibration.json --out ~/paper2/swe-prep \
     --harness-python ~/paper2/venv-swebench/bin/python
 
-# frozen plan + bounded pilot
+# Create settings and run the initial test
 ../venv/bin/python -m studies.paper2.cohort.make_plan --work ~/paper2 --gpu-uuid <GPU-UUID> --allocation <lease> \
     --swebench-catalog ~/paper2/swe-prep/catalog.json --out ~/paper2/pilot-plan.json
 nohup ../venv/bin/python -m studies.paper2.cohort.pilot --plan ~/paper2/pilot-plan.json --out ~/paper2/pilot-<date> \
@@ -84,10 +88,10 @@ nohup ../venv/bin/python -m studies.paper2.cohort.pilot --plan ~/paper2/pilot-pl
 
 ## Multi-node campaign
 
-Before any measured run, validate the frozen plan with `pilot --dry-run` (the other required
+Before any measured run, validate the experiment plan with `pilot --dry-run` (the other required
 arguments, including budget and cutoff, still apply). This prepares tasks, checks their expected
 hashes and external qualification files, records every pass as skipped, and never starts a server
-or measurement, even with a large budget. Set `campaign.commit` to the approved execution commit.
+or measurement, even with a large budget. Set `campaign.commit` to the code version used for the experiment.
 An insufficient budget alone is not the dry-run interface.
 
 SWE-bench admission reads `qualification.json` beside the catalogue named in `extra_catalogs`.
@@ -111,7 +115,7 @@ the same GPU class; the planner stops on a class without a pilot, an unmeasured 
 evaluation cell that reuses pilot task ids. Task selection, success criteria, time limits and the
 configuration-selection rule are fixed in the matrix before any evaluation round runs.
 
-Coordinator (after the pilot, at the frozen commit):
+Coordinator (after the pilot, at the selected commit):
 
 ```bash
 python -m studies.paper2.cohort.campaign shard --base-plan ~/paper2/pilot-plan.json --matrix matrix.json \
@@ -123,7 +127,7 @@ python -m studies.paper2.cohort.campaign shard --base-plan ~/paper2/pilot-plan.j
 Node operator (bare-metal GPU node, user `cc`, all accounts given sudo as for every team node):
 
 ```bash
-# own machine, fresh clone of the team repo at the campaign commit
+# Controller: fresh public clone at the selected campaign commit
 bash studies/paper2/tasks/fetch_task_metadata.sh ~/swev-raw        # public SWE-bench Verified rows (pinned revision)
 bash studies/paper2/cohort/node/launch.sh <node-ip> ~/swev-raw       # bundle + setup; ~1 h (checkpoints, venvs)
 scp -r campaign-<id> cc@<node-ip>:paper2/
@@ -139,7 +143,7 @@ nohup bash studies/paper2/cohort/node/run_campaign.sh ~/paper2/bound <lease-end-
 `bind` requires one selected GPU of the shard's class with its own advancing NVML energy counter
 (use `--gpu-uuid` to select on multi-GPU nodes). The default campaign requires readable, advancing
 CPU-package counters on every socket plus GPU-board energy. GPU-only measurements are admitted
-only when the frozen matrix explicitly sets `energy_metric: gpu_board`. Neither metric is
+only when the experiment settings explicitly set `energy_metric: gpu_board`. Neither metric is
 whole-machine energy, and different metrics are never pooled. `run_campaign.sh` skips finished
 rounds. An interrupted round (lost node, ssh, lease) is rerun only with
 `RETRY_REASON='infra: <cause>'`, into a new directory linked by `--retry-of`; the interrupted one
@@ -159,14 +163,14 @@ not that the experiment was correct. Collection exits with code 2 unless a nonem
 every round complete and valid, with no stray results. Configuration failures remain recorded
 outcomes, but do not by themselves establish a complete set of measurements.
 
-## Launch gates (main campaign)
+## Checks before running
 
-| gate | enforced by |
+| Check | Where it runs |
 |---|---|
 | node: advancing counters for every CPU package and the GPU, Landlock ABI 4 sandbox, idle GPU | `campaign bind` (GPU-only energy only if the matrix sets `energy_metric: gpu_board`) |
 | same workload across agent counts | `shard`: live cells sharing `sweep` must have identical task ids, order, seeds, mode, arrival schedule, deadline and repeat count |
 | measured durations per configuration, full block-order rotation | `shard` (opt-outs: `allow_borrowed_estimates`, `allow_unbalanced_order`) |
-| frozen task instances | matrix `frozen_catalog` (+ `prepared_assets`): every round checks asset hashes before running |
+| saved task instances | matrix `frozen_catalog` (+ `prepared_assets`): every round checks asset hashes before running |
 | cold prefix cache per cohort | driver: probe cached, `POST /reset_prefix_cache`, isolated counter deltas must prove a lookup with zero cache hits (`cache_reset` event); `cache_start: warm` opts out |
 | interval closes after engine drain; no leftover task containers | live and replay require explicit zero running/waiting metrics; failed drain or container cleanup stops the driver before another measurement |
 | SWE-bench controls | `qualify`: gold resolves and the no-op patch fails with valid harness reports; admission requires both control results and `controls_valid` in `qualification.json`; regenerate older qualification files |
@@ -192,7 +196,7 @@ container lifecycle and harness report parsing, pilot driver. Linux-only isolati
 (`test_sandbox_linux.py`, Linux cases of `test_repo_verification_boundary.py`) must run on the node.
 
 `tests/test_paper2_acceptance.py` checks missing telemetry, incomplete qualification evidence,
-malformed harness reports, invalid energy, verifier failures, crossed-replay fidelity, server
+malformed harness reports, invalid energy, verifier failures, whether replay uses the expected calls, server
 drain inside replay measurement, and incomplete campaign coverage. Stream, GPU-selection and
 model-configuration regressions live in the corresponding `test_paper2_*` files. Local fixture
 passes do not replace node qualification, real-server engine checks, or SWE-bench Docker controls
