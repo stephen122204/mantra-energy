@@ -286,6 +286,8 @@ def run(args):
     if config.get("diagnostic"):
         # Profiling/observation switches perturb execution: never campaign evidence.
         manifest["diagnostic"] = config["diagnostic"]
+    if not simulated and config.get("engine") == "llamacpp" and args.agent_protocol != "legacy-json-v1":
+        manifest["stream_accounting"] = "token-ids-v1"
     if pack is not None:
         manifest["task_pack"] = json.loads((pack.root / "task-pack.json").read_text())
     path = root / "moe-manifest.json"

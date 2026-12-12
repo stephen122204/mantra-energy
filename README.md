@@ -50,8 +50,20 @@ test results, not measurements of a real model.
 
 Real measurements require a Linux machine with an NVIDIA GPU, access to CPU
 energy counters through RAPL and GPU counters through NVML, model weights, and
-llama.cpp. Repository repair tasks also require Docker. The measurements cover
-the CPU packages and GPU board, rather than total power drawn at the wall.
+llama.cpp. The measurements cover CPU packages and the GPU board. They
+exclude the rest of the power drawn at the wall.
+
+Repository repair needs Linux with Landlock ABI 4 or later and a separate
+clean NetworkX 3.4.2 checkout at commit
+`2acf1590f82757c01a57b81b8c5dfb79e60aa416`. Point `ALEMS_NETWORKX_SOURCE`
+at that checkout and `ALEMS_REPO_TOOL_PYTHON` at an absolute interpreter path
+with the study and task-screen dependencies. Run the repository checks before
+using the workload on a new host.
+
+```bash
+python -m pytest -q -rs tests/test_repo_workload.py \
+  tests/test_repo_external_oracle.py tests/test_repo_verification_boundary.py
+```
 
 An experiment configuration specifies the model, tasks, repeated attempts,
 random seeds, and limits on turns, generated tokens and execution time. Follow
@@ -92,6 +104,12 @@ git -C "$server" apply "$patch_file"
 cmake -S "$server" -B "$server/build" -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build "$server/build" --target llama-server
 ```
+
+The runner marks new native llama.cpp chat manifests with
+`stream_accounting: token-ids-v1`. The pilot audit compares the saved text,
+prompt and completion counts, output limit and stop reason across the server
+report, adapter and model record. Older manifests support only the evidence
+they originally recorded.
 
 Point `server_bin` at the rebuilt binary. Record the build options and hashes
 of the patch and executable. Confirm the serving GPU UUID matches the NVML

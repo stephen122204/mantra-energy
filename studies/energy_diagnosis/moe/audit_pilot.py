@@ -12,10 +12,46 @@ from .audit_transfers import audit_campaign as transfers
 from .audit_windows import audit as windows
 
 
-def call_checks(calls, prefix_mode, require_timing=False, *, require_usage=False):
+def _stream_delivery(call):
+    """Compare the saved model response with the server and adapter evidence."""
+    adapter = call["adapter"]
+    backend = adapter["backend"]
+    counts, response = backend["tokens"], call["response"]
+    cap = call.get("max_tokens")
+    p, n = counts.get("prompt"), counts.get("completion")
+    if (type(cap) is not int or cap < 1 or type(p) is not int or p < 0
+            or type(n) is not int or not 0 <= n <= cap):
+        return False
+    for field, value in (("prompt", p), ("completion", n)):
+        for recorded in (adapter["tokens"].get(field), response.get(field + "_tokens")):
+            if type(recorded) is not int or recorded != value:
+                return False
+    finish = backend.get("finish_reason")
+    if not (finish == adapter.get("finish_reason") and isinstance(backend.get("text"), str)
+            and backend["text"] == adapter.get("content") == response.get("text")):
+        return False
+    if finish == "context_exhausted":
+        return n == 0 and not backend["text"] and not backend.get("engine_report")
+    report = backend.get("engine_report") or {}
+    expected = {"stop": "eos", "length": "limit"}.get(finish)
+    sent, extra = report.get("streamed_tokens"), report.get("unstreamed_stop")
+    return (expected is not None and report.get("stop_type") == expected
+            and type(sent) is int and sent > 0 and type(extra) is bool
+            and (not extra or expected == "eos")
+            and type(report.get("tokens_predicted")) is int
+            and report["tokens_predicted"] == sent + int(extra) == n)
+
+
+def call_checks(calls, prefix_mode, require_timing=False, *, require_usage=False, require_stream=False):
     if not calls:
         return dict(model_calls_present=False)
     checks = dict(model_calls_present=True, token_accounting=True, prefix_mode=True)
+    if require_stream:
+        require_usage = True
+        try:
+            checks["stream_delivery"] = all(_stream_delivery(c) for c in calls)
+        except (KeyError, TypeError, AttributeError):
+            checks["stream_delivery"] = False
     reused = 0
     # A turn refused before generation (context budget) is a recorded model outcome, not an
     # executed call: it carries no prefill/decode or timing. It must be the goal's final call.
@@ -108,7 +144,11 @@ def audit(stage, *, prefix_mode, reference=None, required_domains=(), require_ti
         checks["required_domains"] = set(required_domains) <= domains
         calls = json.loads((g / "model-calls.json").read_text())
         require_usage = manifest.get("config", {}).get("engine") == "llamacpp"
-        checks.update(call_checks(calls, prefix_mode, require_timing, require_usage=require_usage))
+        stream_format = manifest.get("stream_accounting")
+        if stream_format is not None and (not require_usage or stream_format != "token-ids-v1"):
+            raise ValueError("unsupported completion stream accounting")
+        checks.update(call_checks(calls, prefix_mode, require_timing, require_usage=require_usage,
+                                  require_stream=stream_format is not None))
         if require_timing and checks.get("token_timing"):
             spans = [s for s in record["spans"] if s["kind"] == "model"]
             # Pair every call with its span; a refused (context-exhausted) call has a span but no

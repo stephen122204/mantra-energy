@@ -149,7 +149,9 @@ class LlamaCppDevice:
                 if not line.startswith(b"data:"):
                     continue
                 chunk = json.loads(line[5:])
-                new = chunk.get("tokens") or []
+                new = chunk.get("tokens", [])
+                if not isinstance(new, list) or any(type(token) is not int or token < 0 for token in new):
+                    raise RuntimeError("llama-server returned malformed token IDs")
                 if new:
                     stamp = time.monotonic_ns()
                     if first is None:
@@ -168,6 +170,10 @@ class LlamaCppDevice:
         stop_type = final.get("stop_type")
         # Count EOS exactly once. A missing non-stop ID also changes the text the
         # agent sees, so correcting the denominator alone would be insufficient.
+        # This client never requests stop strings. Other stop reasons cannot
+        # safely be classified as output truncations.
+        if stop_type not in ("eos", "limit"):
+            raise RuntimeError(f"unexpected llama-server stop type: {stop_type!r}")
         stopped = stop_type == "eos"
         if not ids or first is None:
             raise RuntimeError("llama.cpp produced no tokens")
