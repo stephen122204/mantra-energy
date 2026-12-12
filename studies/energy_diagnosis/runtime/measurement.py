@@ -107,6 +107,18 @@ def _serialized(method):
     return call
 
 
+def _reading_error(value, domain, bits):
+    if value is None:
+        return ""
+    if type(value) not in (int, float) or (isinstance(value, float) and not math.isfinite(value)) or value < 0:
+        return f"invalid raw reading: {value!r}"
+    if domain.domain_type == ENERGY_COUNTER:
+        limit = domain.max_energy_range_uj or (1 << bits)
+        if value >= limit:
+            return f"raw reading outside declared counter range: {value!r}"
+    return ""
+
+
 class MeasurementSession:
     """Capture one goal's raw counter endpoints and derived measurements."""
 
@@ -248,9 +260,14 @@ class MeasurementSession:
             values = {}
             error = f"read failed: {type(exc).__name__}: {exc}"
         acquired_end = self._monotonic_ns()
-        invalid_values = {k: repr(v) for k, v in values.items() if v is not None and
-                          (not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v) or v < 0)}
-        values = {k: None if k in invalid_values else v for k, v in values.items()}
+        invalid_values = {}
+        values = dict(values)
+        for domain in self.schema.domains:
+            key = domain.native_key
+            reason = _reading_error(values.get(key), domain, self.schema.counter_width_bits)
+            if reason:
+                invalid_values[key] = reason
+                values[key] = None
         self._raw[label] = dict(values)
         self._brackets[label] = (acquired_start, acquired_end)
 
@@ -261,7 +278,7 @@ class MeasurementSession:
             reason = "" if status == "ok" else (error or "reader returned no value")
             if domain.native_key in invalid_values:
                 status = "invalid"
-                reason = f"invalid raw reading: {invalid_values[domain.native_key]}"
+                reason = invalid_values[domain.native_key]
             self._samples.append(
                 SensorSample(
                     sample_id=f"{self.session_id}:{label}:{self._sample_number}",
@@ -271,7 +288,7 @@ class MeasurementSession:
                     acquired_end_ns=acquired_end,
                     unit=self.schema.unit,
                     status=status,
-                    value=float(value) if status == "ok" else None,
+                    value=value if status == "ok" else None,
                     reason=reason,
                 )
             )
@@ -377,23 +394,22 @@ def probe_capabilities(
         error = f"probe failed: {type(exc).__name__}: {exc}"
         default_access = "unavailable"
     end = monotonic_ns()
-    domains = tuple(
-        DomainCapability(
+    def capability(d):
+        value = values.get(d.native_key)
+        reason = error or _reading_error(value, d, schema.counter_width_bits)
+        if value is None and not reason:
+            reason = "probe returned no value"
+        return DomainCapability(
             domain_id=d.canonical_name,
             native_key=d.native_key,
             domain_type=d.domain_type,
             parent_domain=d.parent_domain,
             unit=schema.unit,
-            access=(
-                default_access
-                if values.get(d.native_key) is not None or error
-                else "unavailable"
-            ),
-            reason=(error or "probe returned no value")
-            if values.get(d.native_key) is None else "",
+            access="unavailable" if reason and not error else default_access,
+            reason=reason,
         )
-        for d in schema.domains
-    )
+
+    domains = tuple(capability(d) for d in schema.domains)
     return CapabilityReport(
         environment=environment,
         measurement_schema=schema,

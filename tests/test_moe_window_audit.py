@@ -42,6 +42,12 @@ def test_complete_export_replays_each_portion(packet):
     ("order", "overlap or reordered"), ("ownership", "ownership/raw"),
     ("unit", "unit"), ("hash", "hash mismatch"),
     ("checkpoint", "raw endpoint"),
+    ("no_task", "task split"), ("no_verifier", "task split"),
+    ("no_boundary", "task split"), ("split_error", "task split"),
+    ("extra_domain", "domains"), ("different_outer", "outer measurement"),
+    ("wrong_session", "session identity"), ("bad_coverage", "coverage"),
+    ("late_drain", "drain after task"),
+    ("alias", "duplicate native"), ("sample_id", "sample session"),
 ])
 def test_rehashed_bad_artifact_cannot_pass(packet, tmp_path, defect, match):
     root = tmp_path / "packet"
@@ -75,6 +81,31 @@ def test_rehashed_bad_artifact_cannot_pass(packet, tmp_path, defect, match):
         raw["measurement_schema"]["unit"] = "millijoules"
     elif defect == "checkpoint":
         raw["checkpoints"]["initialized_model_end"] = "nonexistent"
+    elif defect == "no_task":
+        del window["task_window"]
+    elif defect == "no_verifier":
+        del window["verifier_window"]
+    elif defect == "no_boundary":
+        del raw["checkpoints"]["task_end"]
+    elif defect == "split_error":
+        window["task_window_reason"] = "counter failed"
+    elif defect == "alias":
+        domains = raw["measurement_schema"]["domains"]
+        domains[1]["native_key"] = domains[0]["native_key"]
+    elif defect == "sample_id":
+        raw["samples"][0]["sample_id"] = "foreign:" + raw["samples"][0]["sample_id"]
+    elif defect == "extra_domain":
+        measures = window["task_window"]["measurements"]
+        measures.append(dict(measures[0], domain_id="UNKNOWN"))
+    elif defect == "different_outer":
+        raw["measurements"][0]["energy_j"] += 1
+    elif defect == "wrong_session":
+        data["execution-record"]["session_id"] = "other"
+    elif defect == "bad_coverage":
+        window["task_window"]["measurements"][0]["coverage"] = 0.5
+    elif defect == "late_drain":
+        drain = next(e for e in data["expert-events"] if e["event"] == "preparation_drained")
+        drain["monotonic_ns"] = window["task_window"]["measurements"][0]["end_ns"] + 1
     elif defect == "hash":
         window["reason"] = "changed after registration"
     for role, ref in refs.items():
@@ -118,3 +149,60 @@ def test_native_smoke_rejects_missing_checkpoint_evidence(monkeypatch, tmp_path)
     with pytest.raises(SystemExit) as error:
         run.main(["--mode", "native", "--policies", "demand", "--output", str(tmp_path)])
     assert error.value.code == 5
+
+
+def test_missing_split_does_not_qualify_for_task_energy(packet, tmp_path):
+    from studies.energy_diagnosis.moe.run import native_windows_acceptable
+    root = tmp_path / "packet"
+    shutil.copytree(packet, root)
+    path = root / "exports" / "attempts.jsonl"
+    row = json.loads(path.read_text().splitlines()[0])
+    for ref in row["attempt"]["artifacts"]:
+        if ref["role"] not in ("raw-measurement", "initialized-model-window"):
+            continue
+        target = root / ref["path"]
+        obj = json.loads(target.read_bytes())
+        if ref["role"] == "raw-measurement":
+            del obj["checkpoints"]["task_end"]
+        else:
+            del obj["task_window"], obj["verifier_window"]
+        target.write_text(json.dumps(obj))
+        ref["sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+    path.write_text(json.dumps(row) + "\n")
+    report = audit(root)
+    # Older records remain readable, but have no measured task-only cost.
+    assert report["audit_passed"]
+    result = report["results"][0]
+    assert not result["all_domains_measured"]
+    assert not native_windows_acceptable(dict(audit_passed=True, results=[dict(result, simulated=False)]))
+
+
+def test_recovered_attempts_alone_are_not_native_measurements():
+    from studies.energy_diagnosis.moe.run import native_windows_acceptable
+    for results in ([], [{"recovered": True}]):
+        assert not native_windows_acceptable({"audit_passed": True, "results": results})
+
+
+def test_task_cost_excludes_grading_and_includes_failed_attempts(tmp_path):
+    from studies.energy_diagnosis.moe.summary import _initialized_costs
+    entries = []
+    for run, task, grade in [("failed", 7, 2), ("passed", 5, 3)]:
+        path = tmp_path / run / "record.json"
+        path.parent.mkdir()
+        def part(joules):
+            return {"measurements": [dict(domain_id="cpu", status="valid", energy_j=joules)]}
+        record = dict(goal_execution_id=run, clock_domain="monotonic")
+        data = dict(**record, protocol="initialized-model-fresh-process-v1", status="valid",
+                    **part(task + grade), task_window=part(task), verifier_window=part(grade))
+        path.with_name("initialized-model-window.json").write_text(json.dumps(data))
+        entries.append((path, record))
+    registered = {path for path, _ in entries}
+    def costs(successes):
+        return _initialized_costs(entries, successes, ["cpu"], registered)["energy"]["cpu"]
+    assert costs(1)["total_attempt_joules"] == 17
+    assert costs(1)["task_joules"] == 12
+    assert costs(1)["verifier_joules"] == 5
+    assert costs(1)["task_joules_per_success"] == 12
+    assert costs(0)["task_joules_per_success"] is None
+    registered.pop()
+    assert costs(1)["task_joules_per_success"] is None

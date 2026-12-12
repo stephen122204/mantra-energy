@@ -3,6 +3,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from studies.energy_diagnosis.runtime.measurement import EnvironmentIdentity
@@ -185,3 +186,53 @@ class NodeMeasurementTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_node_units_gpu_availability_and_two_socket_wrap(tmp_path, monkeypatch):
+    """Use the real read and conversion path with files and a simulated NVML handle."""
+    from core.readers.gpu_collector import NVMLBackend
+    from studies.energy_diagnosis.runtime import node_measurement as node
+    from studies.energy_diagnosis.runtime.measurement import MeasurementSession
+
+    def package(socket, initial):
+        zone = tmp_path / f"intel-rapl:{socket}"
+        zone.mkdir()
+        (zone / "name").write_text(f"package-{socket}\n")
+        (zone / "max_energy_range_uj").write_text("10000000\n")
+        path = zone / "energy_uj"
+        path.write_text(str(initial))
+        return path
+
+    first = package(0, 9_750_000)
+    second = package(1, 1_000_000)
+    gpu = object.__new__(NVMLBackend)
+    gpu._pynvml = Mock()
+    gpu._handle = object()
+    gpu._has_energy_counter = True
+    gpu._has_power_reading = True
+    # Session start, goal start and goal end. Preserve a large integer baseline.
+    baseline = 2**44
+    read = gpu._pynvml.nvmlDeviceGetTotalEnergyConsumption
+    read.side_effect = [baseline, baseline + 1, baseline + 1235]
+    monkeypatch.setattr(node, "Path", lambda p: tmp_path if p == "/sys/class/powercap" else Path(p))
+    monkeypatch.setattr("core.readers.gpu_collector.NVMLBackend", lambda gpu_index: gpu)
+    monkeypatch.setattr("core.readers.rapl_reader.RAPLReader._detect_gpu_pp1", lambda self: False)
+    reader = node.NodeCounterReader()
+    measurement = MeasurementSession(reader, environment=ENVIRONMENT)
+    measurement.start_session()
+    measurement.start_goal()
+    first.write_text("250000")
+    second.write_text("3750000")
+    measurement.end_goal()
+    packet = measurement.finish_session()
+    assert {r.domain_id: r.energy_j for r in packet.measurements} == {
+        "PACKAGE_SOCKET_0": 0.5, "PACKAGE_SOCKET_1": 2.75, "GPU_BOARD_0": 1.234,
+    }
+    assert [s.value for s in packet.samples if s.domain_id == "GPU_BOARD_0"] == [
+        baseline * 1000, (baseline + 1) * 1000, (baseline + 1235) * 1000,
+    ]
+    # Losing one socket and the GPU cannot turn their values into zero joules.
+    first.unlink()
+    gpu._has_energy_counter = False
+    assert reader.read_energy() == {"intel-rapl:0": None, "intel-rapl:1": 3_750_000, "gpu_0": None}
+    gpu._pynvml.nvmlDeviceGetPowerUsage.assert_not_called()

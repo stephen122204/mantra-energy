@@ -23,7 +23,7 @@ experiments, available experiment settings, and a guide to the downloads.
 Clone this branch and install the Python dependencies:
 
 ```bash
-git clone --branch paper-1 https://github.com/stephen122204/mantra-energy.git paper-1
+git clone --branch fix/task-meter-validation https://github.com/stephen122204/mantra-energy.git paper-1
 cd paper-1
 python3.11 -m venv .venv
 source .venv/bin/activate
@@ -40,10 +40,10 @@ The following test uses simulated model responses and energy readings to check
 that the software runs and saves its results. It does not download a model:
 
 ```bash
-python -m studies.energy_diagnosis.moe.run --mode fixture --output output/fixture
+python -m studies.energy_diagnosis.moe.run --mode fixture --output ../fixture
 ```
 
-Open `output/fixture/summary.json` to inspect the recorded outcomes. These are
+Open `../fixture/summary.json` to inspect the recorded outcomes. These are
 test results, not measurements of a real model.
 
 ## Measure a model
@@ -61,6 +61,54 @@ weights and benchmark inputs separately under their respective licenses.
 
 The software saves model and tool calls, token counts, energy readings and task
 check results. Failed or interrupted attempts are retained with their reasons.
+
+### Validate the measurement path
+
+The original release downloads predate these checks. Run the portable tests
+from this checkout with the study dependencies installed.
+
+```bash
+python -m pytest -q tests/test_measurement_session.py tests/test_node_measurement.py \
+  tests/test_moe_window_audit.py tests/test_llamacpp_stream.py \
+  tests/test_study_source.py tests/test_verification_artifact.py
+```
+
+Keep native outputs outside the clean Git checkout. The runner records the
+revision of its own source tree. A simulated run from an unpacked archive
+records a null object ID (40 zeros) and unknown working-tree state.
+
+The completion client checks generated token IDs against server counts and
+checks prompt tokens against new and reused tokens. For llama.cpp revision
+`fcc891545b0f06de346d8f67d1e6c61f9bf0e777`, apply the included
+[streaming fix](studies/energy_diagnosis/moe/patches/llama-stream-token-ids.patch)
+to a clean checkout at that revision. It retains IDs buffered during partial
+UTF-8 output. The upstream code uses the [MIT license](studies/energy_diagnosis/moe/licenses/llama.cpp-MIT.txt).
+
+```bash
+server=/path/to/llama.cpp
+patch_file="$PWD/studies/energy_diagnosis/moe/patches/llama-stream-token-ids.patch"
+git -C "$server" apply --check "$patch_file"
+git -C "$server" apply "$patch_file"
+cmake -S "$server" -B "$server/build" -DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build "$server/build" --target llama-server
+```
+
+Point `server_bin` at the rebuilt binary. Record the build options and hashes
+of the patch and executable. Confirm the serving GPU UUID matches the NVML
+device and every expected CPU package is readable. Check placement, token
+counts, tool execution, grading and counter coverage on the target machine.
+
+In `summary.json`, each setting's `initialized_model.energy` reports values
+by domain. Use `task_joules` and `task_joules_per_success` for execution
+after startup through the last task checkpoint. This includes failed attempts.
+The existing initialized totals also include `verifier_joules`. Missing
+readings leave the corresponding totals unavailable. Zero verified successes
+leave cost per success undefined. A checker exception or non-Boolean verdict
+is an infrastructure failure. A wrong answer is an observed task outcome.
+
+Require the raw window and protocol audits before using a summary. They
+check recorded evidence. Sensor calibration and whole-system power require
+separate measurements.
 
 ## Read the saved results
 

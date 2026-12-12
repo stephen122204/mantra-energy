@@ -13,7 +13,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import subprocess
 import threading
 import time
 from urllib.parse import urlparse
@@ -44,6 +43,7 @@ from studies.energy_diagnosis.contracts import (
     SpanEvent,
     VerifierResult,
 )
+from studies.energy_diagnosis.runtime.source import source_state
 from studies.energy_diagnosis.runtime.node_measurement import (
     FixtureCounterReader,
     NodeCounterReader,
@@ -739,6 +739,8 @@ class GoalExecutor:
                 if checked.status != "completed":
                     raise RuntimeError(checked.error or "verifier process failed")
                 result = checked.result
+                if not isinstance(result, dict) or type(result.get("passed")) is not bool:
+                    raise ValueError("verifier must return a Boolean passed field")
                 verifier = VerifierResult(
                     plan.verifier_version,
                     "pass" if result["passed"] else "fail",
@@ -748,15 +750,20 @@ class GoalExecutor:
                 try:
                     verification_detail = dict(status="returned", result=json.loads(json.dumps(result, allow_nan=False)))
                 except (TypeError, ValueError):
-                    verification_detail = dict(status="unavailable", reason="verifier result was not JSON serializable")
+                    # Retain the independently checked grade even if an optional diagnostic cannot be saved.
+                    verification_detail = dict(status="unavailable", reason="verifier result was not JSON serializable",
+                                               result=dict(passed=result["passed"], reason=result["reason"]))
             except Exception as exc:
+                reason = str(exc) or type(exc).__name__
                 if isinstance(exc, TimeoutError):
-                    status, error = "timed_out", str(exc)
+                    status, error = "timed_out", reason
+                else:
+                    status, error = "crashed", f"verification failed: {reason}"
                 if isinstance(exc, BoundedExecutionError):
                     owned_terminated = False
-                verification_detail = dict(status="error", reason=str(exc))
+                verification_detail = dict(status="error", reason=reason)
                 verifier = VerifierResult(
-                    plan.verifier_version, "unavailable", str(exc),
+                    plan.verifier_version, "unavailable", reason,
                     evidence=((prefix / "verification.json").as_posix(),),
                 )
         else:
@@ -953,15 +960,8 @@ def run(args, *, endpoint=None):
     settings = args.settings.split(",")
     if any(s not in SETTINGS for s in settings):
         raise ValueError("unknown setting")
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     simulated = args.mode == "fixture"
-    if (
-        not simulated
-        and subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
-    ):
-        raise ValueError(
-            "live runs require a clean checkout; commit reviewed code or use a fresh clone"
-        )
+    revision, dirty = source_state(simulated=simulated)
     base_url = endpoint or args.base_url
     if urlparse(base_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError(
@@ -1054,9 +1054,7 @@ def run(args, *, endpoint=None):
     manifest = dict(
         device_identity=device_identity,
         runtime_versions=versions,
-        working_tree_dirty=bool(
-            subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
-        ),
+        working_tree_dirty=dirty,
         environment=asdict(environment),
         mode=args.mode,
         model_sha256=model_hash,
@@ -1158,9 +1156,7 @@ def main(argv=None):
 
         reader = NodeCounterReader(args.gpu_index)
         try:
-            revision = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], text=True
-            ).strip()
+            revision, _ = source_state(simulated=False)
             environment = environment_identity(
                 revision, args.allocation_id, args.isolation
             )

@@ -21,7 +21,32 @@ def test_checker_detail_is_durable_private_artifact(tmp_path,monkeypatch,case):
     assert record['verifier']['evidence']==[str(detail_path.relative_to(root)).replace('\\','/')]
     if case=='returned':assert detail['result']['diagnostics']==diagnostics
     else:assert detail['status']==('error' if case=='exception' else 'unavailable')
+    if case == "non_json":
+        assert detail["result"] == {"passed": False, "reason": "independent hidden checks"}
     calls=json.loads(record_path.with_name('model-calls.json').read_text())
     assert all('independent hidden checks' not in json.dumps(c['request']) for c in calls)
     attempt=json.loads((root/'exports/attempts.jsonl').read_text().splitlines()[0])
     assert any(a['role']=='verification-detail' for a in attempt['attempt']['artifacts'])
+
+
+@pytest.mark.parametrize("fault", ["exception", "string", "missing", "integer"])
+def test_broken_verifier_stops_campaign_without_a_grade(tmp_path, monkeypatch, fault):
+    def verify(self, task, answer):
+        if fault == "exception":
+            raise RuntimeError()
+        result = {"reason": "fixture"}
+        if fault != "missing":
+            result["passed"] = "false" if fault == "string" else 1
+        return result
+
+    monkeypatch.setattr(campaign.WorkloadRuntime, "verify", verify)
+    with pytest.raises(SystemExit) as caught:
+        campaign.main(["--mode", "fixture", "--output", str(tmp_path),
+                       "--task", "joined-orders-v1", "--policies", "demand",
+                       "--max-runs", "1", "--deadline", "30", "--campaign-exit"])
+    assert caught.value.code == 3
+    goal = next((tmp_path / "goals").glob("*/"))
+    record = json.loads((goal / "record.json").read_text())
+    assert record["execution_status"] == "crashed"
+    assert record["verifier"]["outcome"] == "unavailable"
+    assert json.loads((goal / "verification.json").read_text())["status"] == "error"

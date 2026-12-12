@@ -17,6 +17,7 @@ from studies.energy_diagnosis.campaign.runner import (
     CampaignSchedule,
     ScheduleBlock,
 )
+from studies.energy_diagnosis.runtime.source import source_state
 from studies.energy_diagnosis.runtime.node_measurement import (
     NodeMeasurement,
     NodeCounterReader,
@@ -155,12 +156,7 @@ def run(args):
     )
     if not simulated and (not args.config or not args.allocation_id):
         raise ValueError("native execution needs config and assigned allocation ID")
-    if (
-        not simulated
-        and subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()
-    ):
-        raise ValueError("native execution requires a clean reviewed checkout")
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    revision, dirty = source_state(simulated=simulated)
     query_assets = getattr(args, "query_assets", None)
     pack_path = getattr(args, "task_pack", None)
     prepared_assets = getattr(args, "task_pack_assets", None)
@@ -270,6 +266,7 @@ def run(args):
         mode=args.mode,
         config=config,
         source_revision=revision,
+        working_tree_dirty=dirty,
         fingerprint=fingerprint,
         execution_protocol=EXECUTION_PROTOCOL,
         comparison_order=comparison_order,
@@ -417,9 +414,11 @@ def native_windows_acceptable(window_audit):
     """Every attempt measured in all domains, with owned work terminated and not simulated. An attempt classified
     by explicit recovery (reconcile) has no complete window by design; the audit validates its provenance
     separately (audit_recovered) and it is excluded here, so a resumed run is not rejected for it."""
-    return window_audit["audit_passed"] and all(
+    measured = [row for row in window_audit["results"] if not row.get("recovered")]
+    return window_audit["audit_passed"] and bool(measured) and all(
         row.get("all_domains_measured") and row.get("owned_work_terminated") and not row.get("simulated", True)
-        for row in window_audit["results"] if not row.get("recovered"))
+        for row in measured
+    )
 
 
 def main(argv=None):

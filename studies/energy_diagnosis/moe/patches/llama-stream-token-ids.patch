@@ -1,0 +1,21 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2062,3 +2062,9 @@
+             res->content = tkn.text_to_send;
+-            res->tokens.assign(1, tkn.tok);
++            // Incomplete UTF-8 defers a chunk. Deliver every accumulated ID once.
++            if (slot.task->params.return_tokens) {
++                res->tokens = slot.generated_tokens;
++                slot.generated_tokens.clear();
++            } else {
++                res->tokens.assign(1, tkn.tok);
++            }
+         }
+@@ -2102,5 +2108,5 @@
+-        // in stream mode, content and tokens are already in last partial chunk
++        // A token limit can leave an incomplete character after the last chunk.
+         if (slot.task->params.stream) {
+             res->content     = "";
+-            res->tokens      = llama_tokens{};
++            res->tokens      = std::move(slot.generated_tokens);
+         } else {

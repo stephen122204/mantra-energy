@@ -80,7 +80,7 @@ def audit_attempt(root, row):
     require(record == attempt["execution_record"], "record differs from ledger export")
     require(record["goal_execution_id"] == window["goal_execution_id"] == execution, "execution identity mismatch")
     require(record["clock_domain"] == raw["clock_domain"] == window["clock_domain"] == attempt["clock_domain"], "clock domain mismatch")
-    require(raw["session_id"] == attempt["session_id"], "session identity mismatch")
+    require(raw["session_id"] == attempt["session_id"] == record["session_id"], "session identity mismatch")
     require(window["protocol"] == "initialized-model-fresh-process-v1", "unsupported checkpoint protocol")
     require(record["started_ns"] == raw["goal_start_ns"] and record["ended_ns"] == raw["goal_end_ns"], "outer goal endpoints differ")
     require(raw["measurement_schema"]["unit"] == "microjoules", "unsupported counter unit")
@@ -88,19 +88,23 @@ def audit_attempt(root, row):
     require(set(checkpoints) >= {"initialized_model_start", "initialized_model_end"}, "initialized endpoints not both captured")
     labels = ["goal_start", checkpoints["initialized_model_start"], checkpoints["initialized_model_end"], "goal_end"]
     require(len(set(labels)) == 4, "checkpoint labels alias each other")
-    # Optional split of the initialized window at task_end: task (primary EpG) + verifier.
-    split = "task_end" in checkpoints and "task_window" in window
+    # Older packets predate task_end. Never downgrade a broken split to that format.
+    split = "task_end" in checkpoints
+    require(split == ("task_window" in window) == ("verifier_window" in window)
+            and not window.get("task_window_reason"), "incomplete task split")
     if split:
         require(checkpoints["task_end"] not in labels, "task_end aliases another checkpoint")
         labels = labels[:2] + [checkpoints["task_end"]] + labels[2:]
     domains = {d["canonical_name"]: d for d in raw["measurement_schema"]["domains"]}
     require(len(domains) == len(raw["measurement_schema"]["domains"]) and domains, "empty or duplicate counter domains")
+    require(len({d["native_key"] for d in domains.values()}) == len(domains), "duplicate native counter")
     samples = defaultdict(list)
     seen = set()
     for sample in raw["samples"]:
         require(sample["sample_id"] not in seen, "duplicate raw sample")
         seen.add(sample["sample_id"])
-        require(sample["session_id"] == raw["session_id"], "raw sample session mismatch")
+        require(sample["session_id"] == raw["session_id"]
+                and sample["sample_id"].startswith(raw["session_id"] + ":"), "raw sample session mismatch")
         require(sample["domain_id"] in domains and sample["unit"] == "microjoules", "raw sample domain/unit mismatch")
         require(sample["acquired_start_ns"] <= sample["acquired_end_ns"], "reversed acquisition bracket")
         samples[sample["domain_id"]].append(sample)
@@ -112,7 +116,12 @@ def audit_attempt(root, row):
         "task": indexed(window.get("task_window", {}).get("measurements", [])),
         "verifier": indexed(window.get("verifier_window", {}).get("measurements", [])),
     }
+    for name, values in measured.items():
+        if split or name not in {"task", "verifier"}:
+            require(values.keys() == domains.keys(), f"{name} measurement domains differ from schema")
     owned = attempt.get("outcome_metadata", {}).get("owned_work_terminated") is True
+    if owned:
+        require(raw["measurements"] == record["measurements"], "outer measurement differs from raw record")
     result = {}
     for name, domain in domains.items():
         series = samples[name]
@@ -146,6 +155,7 @@ def audit_attempt(root, row):
         require(end["acquired_end_ns"] <= releases[0]["monotonic_ns"] <= final["acquired_start_ns"], "release outside final portion")
         if split:
             task_end = endpoints[2]
+            require(drains[0]["monotonic_ns"] <= task_end["acquired_start_ns"], "drain after task end")
             for span in record["spans"]:
                 if span["kind"] == "verify":
                     require(task_end["acquired_end_ns"] <= span["start_ns"], "verifier started before task_end")
@@ -163,6 +173,7 @@ def audit_attempt(root, row):
             require(saved["session_id"] == raw["session_id"], "measurement session mismatch")
             require(saved["start_ns"] == selected[0]["acquired_start_ns"] and saved["end_ns"] == selected[-1]["acquired_end_ns"], "measurement endpoints differ from raw brackets")
             if saved["status"] == "valid":
+                require(finite(saved.get("coverage")) and saved["coverage"] == 1, "incomplete coverage")
                 require(owned and joules is not None, "valid energy without complete ownership/raw counters")
                 require(finite(saved["energy_j"]) and math.isclose(saved["energy_j"], joules, rel_tol=1e-12, abs_tol=1e-9), "counter replay disagrees with energy total")
             else:
@@ -179,10 +190,13 @@ def audit_attempt(root, row):
             task_duration_bracket_ns=([endpoints[2]["acquired_start_ns"] - begin["acquired_end_ns"], endpoints[2]["acquired_end_ns"] - begin["acquired_start_ns"]] if split else None),
             max_sample_bracket_ns=max(s["acquired_end_ns"] - s["acquired_start_ns"] for s in series),
         )
-    all_valid = all(p["recorded_status"] == "valid" for d in result.values() for p in d["portions"].values())
+    all_valid = split and window["status"] == "valid" and all(
+        p["recorded_status"] == "valid" for d in result.values() for p in d["portions"].values()
+    )
     inner_valid = all(d["portions"]["initialized"]["recorded_status"] == "valid" for d in result.values())
     require(window["status"] != "valid" or inner_valid, "valid window with invalid domain evidence")
-    return dict(execution_id=execution, audit_passed=True, all_domains_measured=all_valid,
+    return dict(execution_id=execution, audit_passed=True, task_split_present=split,
+                all_domains_measured=all_valid,
                 simulated=record["simulated"], execution_status=record["execution_status"],
                 verifier_outcome=record["verifier"]["outcome"], owned_work_terminated=owned,
                 source_revision=raw["environment"]["source_revision"], domains=result)

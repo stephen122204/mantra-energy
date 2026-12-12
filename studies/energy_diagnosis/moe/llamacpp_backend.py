@@ -166,18 +166,29 @@ class LlamaCppDevice:
             raise RuntimeError("llama-server stream ended without a final chunk")
         timings = final.get("timings") or {}
         stop_type = final.get("stop_type")
-        # vLLM counts the stop token among generated tokens; llama.cpp does not stream it. Count it
-        # once so completion tokens mean the same thing (decode forwards = completion - 1).
+        # Count EOS exactly once. A missing non-stop ID also changes the text the
+        # agent sees, so correcting the denominator alone would be insufficient.
         stopped = stop_type == "eos"
-        completion = len(ids) + (1 if stopped and (not ids or ids[-1] not in stop_ids) else 0)
-        if completion == 0 or first is None:
+        if not ids or first is None:
             raise RuntimeError("llama.cpp produced no tokens")
+        unstreamed_stop = stopped and ids[-1] not in stop_ids
+        completion = len(ids) + int(unstreamed_stop)
+        predicted = timings.get("predicted_n")
+        total = final.get("tokens_predicted")
+        if (type(predicted) is not int or type(total) is not int
+                or total != predicted or completion != predicted or completion > arg["max_tokens"]):
+            raise RuntimeError(
+                f"llama-server token mismatch: received={len(ids)}, stop={stop_type}, "
+                f"predicted_n={predicted}, tokens_predicted={total}, limit={arg['max_tokens']}"
+            )
         body_ids = [t for t in ids if t not in stop_ids]
         text = (self.tokenizer.decode(body_ids, skip_special_tokens=False) if chat
                 else self.tokenizer.decode(body_ids, skip_special_tokens=True))
         new_prefill = timings.get("prompt_n")
-        if not isinstance(new_prefill, int) or not 0 <= new_prefill <= len(ids_in):
-            raise RuntimeError("llama-server did not report processed prompt tokens")
+        reused = timings.get("cache_n")
+        if (type(new_prefill) is not int or type(reused) is not int
+                or min(new_prefill, reused) < 0 or new_prefill + reused != len(ids_in)):
+            raise RuntimeError("llama-server prompt and cache token counts disagree with input")
         return dict(
             text=text,
             finish_reason="stop" if stopped else "length",
@@ -188,16 +199,16 @@ class LlamaCppDevice:
                 generated_tokens=completion, time_to_first_token_ns=first - started,
                 subsequent_tokens_ns=last - first,
                 scope="Host availability of tokens streamed by llama-server (SSE), measured from generation entry; "
-                      "excludes prompt rendering/tokenization. The unstreamed stop token is counted but has no stamp.",
+                      "excludes prompt rendering/tokenization. An unstreamed stop token has no timestamp.",
             ),
             hook_ns=0,
             profiled=False,
             engine_report=dict(stop_type=stop_type, timings=timings, tokens_cached=final.get("tokens_cached"),
-                               streamed_tokens=len(ids)),
+                               streamed_tokens=len(ids), tokens_predicted=total, unstreamed_stop=unstreamed_stop),
             prefix_cache=dict(
                 mode=self.request_cache_mode,
                 scope="llama-server prompt cache within the owned server process (one goal, one slot)",
-                reused_prefix_tokens=len(ids_in) - new_prefill,
+                reused_prefix_tokens=reused,
                 new_prefill_tokens=new_prefill,
                 decode_forward_tokens=completion - 1,
                 cached_tokens_for_next_request=None,

@@ -12,7 +12,7 @@ from .audit_transfers import audit_campaign as transfers
 from .audit_windows import audit as windows
 
 
-def call_checks(calls, prefix_mode, require_timing=False):
+def call_checks(calls, prefix_mode, require_timing=False, *, require_usage=False):
     if not calls:
         return dict(model_calls_present=False)
     checks = dict(model_calls_present=True, token_accounting=True, prefix_mode=True)
@@ -34,6 +34,24 @@ def call_checks(calls, prefix_mode, require_timing=False):
         values = fields + [t.get("prompt"), t.get("completion")]
         valid = all(type(v) is int and v >= 0 for v in values)
         checks["token_accounting"] &= valid and (fields[0] + fields[1] == values[3] and fields[2] == values[4] - 1)
+        # Prefix arithmetic alone cannot detect IDs omitted by a streaming server.
+        if require_usage or "engine_report" in backend:
+            report = backend.get("engine_report") or {}
+            timings = report.get("timings") or {}
+            usage = [timings.get(k) for k in ("prompt_n", "cache_n", "predicted_n")]
+            checks["token_accounting"] &= (
+                all(type(count) is int for count in usage)
+                and usage == [fields[0], fields[1], t.get("completion")]
+            )
+            if "tokens_predicted" in report:
+                sent = report.get("streamed_tokens")
+                extra = report.get("unstreamed_stop")
+                checks["token_accounting"] &= (
+                    type(sent) is int and sent > 0 and type(extra) is bool
+                    and (not extra or report.get("stop_type") == "eos")
+                    and type(report["tokens_predicted"]) is int
+                    and report["tokens_predicted"] == sent + int(extra) == usage[2]
+                )
         if valid:
             reused += fields[1]
         if require_timing:
@@ -77,8 +95,8 @@ def audit(stage, *, prefix_mode, reference=None, required_domains=(), require_ti
         checks["transfer_audit"] = t["observed_records_consistent"] and t["every_attempt_checked"]
         goals = sorted((root / "goals").glob("*/record.json"))
         checks["exactly_one_goal"] = len(goals) == 1 and w["attempts"] == 1
-        manifest = root / "moe-manifest.json"
-        checks["not_diagnostic"] = not (manifest.exists() and json.loads(manifest.read_text()).get("diagnostic"))
+        manifest = json.loads((root / "moe-manifest.json").read_text())
+        checks["not_diagnostic"] = not manifest.get("diagnostic")
         if len(goals) != 1:
             raise ValueError("one goal is required for a development stage")
         g = goals[0].parent
@@ -89,7 +107,8 @@ def audit(stage, *, prefix_mode, reference=None, required_domains=(), require_ti
         domains = {x["domain_id"] for x in inner["measurements"] if x["status"] == "valid"}
         checks["required_domains"] = set(required_domains) <= domains
         calls = json.loads((g / "model-calls.json").read_text())
-        checks.update(call_checks(calls, prefix_mode, require_timing))
+        require_usage = manifest.get("config", {}).get("engine") == "llamacpp"
+        checks.update(call_checks(calls, prefix_mode, require_timing, require_usage=require_usage))
         if require_timing and checks.get("token_timing"):
             spans = [s for s in record["spans"] if s["kind"] == "model"]
             # Pair every call with its span; a refused (context-exhausted) call has a span but no

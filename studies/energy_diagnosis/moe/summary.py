@@ -1,6 +1,7 @@
 """Raw-linked per-domain costs; failures count, missing measurements stay missing."""
 from collections import defaultdict
 import json
+import math
 from pathlib import Path
 import random
 import statistics
@@ -45,12 +46,19 @@ def _initialized_costs(entries, successes, domains, registered_windows):
     def total(domain, part=None):
         values = []
         for window in windows:
-            if window is None or window.get("status") == "invalid":
+            # A missing GPU does not invalidate a readable CPU counter.
+            if window is None or window.get("status") not in {"valid", "unavailable"}:
+                return None
+            if part in {"task_window", "verifier_window"} and (
+                window.get("task_window_reason") or not {"task_window", "verifier_window"} <= window.keys()
+            ):
                 return None
             records = (window if part is None else window.get(part, {})).get("measurements", [])
-            value = next((m.get("energy_j") for m in records
-                          if m["domain_id"] == domain and m["status"] == "valid"), None)
-            if value is None:
+            matches = [m for m in records if m["domain_id"] == domain]
+            if len(matches) != 1 or matches[0]["status"] != "valid":
+                return None
+            value = matches[0].get("energy_j")
+            if type(value) not in (float, int) or not math.isfinite(value) or value < 0:
                 return None
             values.append(value)
         return sum(values) if values else None
@@ -58,14 +66,18 @@ def _initialized_costs(entries, successes, domains, registered_windows):
     energy = {}
     for domain in domains:
         joules = total(domain)
+        task = total(domain, "task_window")
         energy[domain] = dict(
+            task_joules=task,
+            task_joules_per_success=task / successes if task is not None and successes else None,
+            verifier_joules=total(domain, "verifier_window"),
             total_attempt_joules=joules,
             joules_per_success=joules / successes if joules is not None and successes else None,
             before_task_window_joules=total(domain, "before_task_window"),
             after_task_window_joules=total(domain, "after_task_window"),
         )
     return dict(
-        scope="initialized model, fresh process-local state; not persistent warm-cache serving",
+        scope="Initialized model with fresh process-local state. Total includes grading. Task ends before grading.",
         attempts=len(windows),
         attempts_with_valid_window=sum(w is not None and w.get("status") == "valid" for w in windows),
         energy=energy,

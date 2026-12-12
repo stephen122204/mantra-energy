@@ -317,3 +317,22 @@ def test_teardown_does_not_hold_lock_needed_by_sampling_thread():
     )
     session.start_session(); session.start_goal(); session.end_goal()
     assert session.finish_session().measurements[0].energy_j == 100 / 1e6
+
+
+def test_reading_above_device_range_never_contributes_joules():
+    from dataclasses import replace
+    domain = replace(SCHEMA_RAPL_X86.domains[0], max_energy_range_uj=1000)
+    schema = replace(SCHEMA_RAPL_X86, domains=(domain,))
+    for bad in (1000, 1020, 1 << 40):
+        reader = Reader([reading(i) for i in (0, 900, bad, 50)], schema=schema)
+        session = MeasurementSession(reader, environment=ENVIRONMENT, monotonic_ns=Clock())
+        session.start_session()
+        session.start_goal()
+        session.sample_goal()
+        session.end_goal()
+        result = session.finish_session()
+        assert result.measurements[0].energy_j is None
+        assert result.samples[2].status == "invalid"
+        assert "range" in result.samples[2].reason
+        report = probe_capabilities(Reader([reading(bad)], schema=schema), environment=ENVIRONMENT)
+        assert report.domains[0].access != "readable"
