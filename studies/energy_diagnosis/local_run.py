@@ -90,7 +90,10 @@ def write_artifact(root, relative, value, role, compact=False, encoded=None):
     # compact: identical JSON content without indentation; encoded: caller-supplied bytes (e.g. the
     # gzip event log). The recorded hash always covers the exact bytes written.
     if encoded is None:
-        encoded = (json.dumps(value, sort_keys=True, allow_nan=False,
+        # Chat templates serialize tool properties and previous call arguments in
+        # insertion order. Sorting the saved evidence changes the replayed prompt.
+        sort_keys = role not in {"model-calls", "agent-turn-model"}
+        encoded = (json.dumps(value, sort_keys=sort_keys, allow_nan=False,
                               **(dict(separators=(",", ":")) if compact else dict(indent=2))) + "\n").encode()
     # Attempt identities are unique; replacing an artifact would break auditability.
     with path.open("xb") as handle:

@@ -94,3 +94,45 @@ def test_chat_audit_uses_recorded_remaining_output_allowance(tmp_path):
     path.write_text(json.dumps(calls))
     with pytest.raises(ValueError, match='per-call token budget'):
         audit(tmp_path, ChatTokenizer(), max_context=prompt + 50, max_tokens=50)
+
+
+def test_chat_evidence_keeps_template_sensitive_order(tmp_path):
+    """A function schema and a previous call can both affect tokenization."""
+    import hashlib
+    from pathlib import Path
+    from studies.energy_diagnosis.local_run import write_artifact
+
+    args = {"z": 1, "a": 2}
+    request = {
+        "messages": [{"role": "assistant", "tool_calls": [
+            {"function": {"name": "f", "arguments": args}}]}],
+        "tools": [{"type": "function", "function": {
+            "name": "f", "parameters": {"type": "object", "properties": {
+                "z": {"type": "number"}, "a": {"type": "number"}}}}}],
+    }
+    call = {"request": request, "max_tokens": 16,
+            "response": {"prompt_tokens": 9, "token_provenance": "tokenizer"},
+            "adapter": {"status": "ok", "content": "yes"}}
+    for name, role, payload in (
+        ("model-calls.json", "model-calls", [call]),
+        ("turns/000-model.json", "agent-turn-model", {"payload": call}),
+    ):
+        path = Path("goals/session") / name
+        ref = write_artifact(tmp_path, path, payload, role)
+        raw = (tmp_path / path).read_bytes()
+        assert ref.sha256 == hashlib.sha256(raw).hexdigest()
+        saved = json.loads(raw)
+        restored = (saved[0] if isinstance(saved, list) else saved["payload"])["request"]
+        assert json.dumps(restored) == json.dumps(request)
+
+    class ChatTokenizer(Tokenizer):
+        def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+            assert not tokenize and add_generation_prompt
+            return "template"
+
+    result = audit(tmp_path, ChatTokenizer(), max_context=40, max_tokens=16)
+    assert result["all_saved_calls_fit"]
+    call["response"]["prompt_tokens"] += 1
+    (tmp_path / "goals/session/model-calls.json").write_text(json.dumps([call]))
+    mismatch = audit(tmp_path, ChatTokenizer(), max_context=40, max_tokens=16)
+    assert mismatch["errors"][0]["reasons"] == ["recorded_prompt_token_count_mismatch"]

@@ -53,6 +53,11 @@ def audit(campaign, tokenizer, *, max_context, max_tokens):
             if type(call_limit) is not int or not 1 <= call_limit <= max_tokens:
                 raise ValueError(f'invalid recorded per-call token budget: {path}:{step}')
             reasons = []
+            recorded = call.get('response')
+            if chat and isinstance(recorded, dict) and recorded.get('token_provenance') == 'tokenizer':
+                count = recorded.get('prompt_tokens')
+                if type(count) is not int or count != prompt_tokens:
+                    reasons.append('recorded_prompt_token_count_mismatch')
             finish = adapter.get('finish_reason') if chat else None
             budget_outcome = None
             over_context = prompt_tokens + call_limit > max_context
